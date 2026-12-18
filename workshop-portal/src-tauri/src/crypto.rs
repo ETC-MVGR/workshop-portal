@@ -193,8 +193,8 @@ impl<R: Read, F: FnMut(u8)> Read for DecryptChunkReader<R, F> {
         self.chunk_pos += n;
         self.bytes_read += n as u64;
 
-        if self.total_plaintext_len > 0 {
-            let pct = ((self.bytes_read * 95) / self.total_plaintext_len).min(95) as u8;
+        if let Some(raw_pct) = (self.bytes_read * 95).checked_div(self.total_plaintext_len) {
+            let pct = raw_pct.min(95) as u8;
             if pct > self.last_pct {
                 self.last_pct = pct;
                 (self.on_progress)(pct);

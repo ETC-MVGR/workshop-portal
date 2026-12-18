@@ -51,8 +51,11 @@ export function subscribeAdminState(
 
   let pub: Record<string, unknown> = {};
   let adm: Record<string, unknown> = {};
+  let pubLoaded = false;
+  let admLoaded = false;
 
   const emit = () => {
+    if (!pubLoaded || !admLoaded) return;
     onData({
       status: pub.status === "OPEN" ? "OPEN" : "LOCKED",
       workshopTitle:
@@ -63,7 +66,7 @@ export function subscribeAdminState(
       activePin:
         typeof adm.activePin === "string" && /^\d{6}$/.test(adm.activePin)
           ? adm.activePin
-          : generateSixDigitPin(),
+          : "------",
       decryptionKey:
         typeof adm.decryptionKey === "string" ? adm.decryptionKey : "",
       autoRotateMinutes: ([0, 15, 30].includes(Number(adm.autoRotateMinutes))
@@ -76,6 +79,7 @@ export function subscribeAdminState(
     pubRef,
     (snap) => {
       pub = (snap.val() as Record<string, unknown>) || {};
+      pubLoaded = true;
       emit();
     },
     onError
@@ -85,6 +89,7 @@ export function subscribeAdminState(
     admRef,
     (snap) => {
       adm = (snap.val() as Record<string, unknown>) || {};
+      admLoaded = true;
       emit();
     },
     onError

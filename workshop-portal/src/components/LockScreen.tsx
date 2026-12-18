@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Lock, Unlock, Delete, Sparkles, AlertTriangle, ShieldAlert } from "lucide-react";
 
@@ -29,20 +29,39 @@ export function LockScreen({
   const isBusy = phase !== "IDLE";
   const isLockedByAdmin = workshopStatus === "LOCKED";
 
+  const isBusyRef = useRef(isBusy);
+  const isLockedRef = useRef(isLockedByAdmin);
+  const onSubmitRef = useRef(onSubmitPin);
+  isBusyRef.current = isBusy;
+  isLockedRef.current = isLockedByAdmin;
+  onSubmitRef.current = onSubmitPin;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isBusy || isLockedByAdmin) return;
-      if (/^\d$/.test(e.key) && pin.length < 6) {
-        setPin((prev) => prev + e.key);
+      if (isBusyRef.current || isLockedRef.current) return;
+      if (/^\d$/.test(e.key)) {
+        setPin((prev) => {
+          if (prev.length >= 6) return prev;
+          const next = prev + e.key;
+          if (next.length === 6) {
+            onSubmitRef.current(next);
+          }
+          return next;
+        });
       } else if (e.key === "Backspace") {
         setPin((prev) => prev.slice(0, -1));
-      } else if (e.key === "Enter" && pin.length === 6) {
-        onSubmitPin(pin);
+      } else if (e.key === "Enter") {
+        setPin((prev) => {
+          if (prev.length === 6) {
+            onSubmitRef.current(prev);
+          }
+          return prev;
+        });
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [pin, isBusy, isLockedByAdmin, onSubmitPin]);
+  }, []);
 
   const appendDigit = (digit: string) => {
     if (isBusy || isLockedByAdmin || pin.length >= 6) return;
@@ -70,24 +89,11 @@ export function LockScreen({
 
   return (
     <div className="relative flex flex-1 items-center justify-center overflow-hidden p-6">
-      {/* Ambient Soft 3D Floating Orbs */}
-      <motion.div
-        animate={{ y: [0, -14, 0], x: [0, 8, 0] }}
-        transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
-        className="pointer-events-none absolute -top-24 left-16 h-72 w-72 rounded-full bg-indigo-300/25 blur-3xl"
-      />
-      <motion.div
-        animate={{ y: [0, 16, 0], x: [0, -10, 0] }}
-        transition={{ duration: 11, repeat: Infinity, ease: "easeInOut" }}
-        className="pointer-events-none absolute -bottom-24 right-16 h-80 w-80 rounded-full bg-sky-300/25 blur-3xl"
-      />
+      {/* Lightweight Ambient Background */}
+      <div className="pointer-events-none absolute -top-24 left-16 h-72 w-72 rounded-full bg-indigo-300/20" />
+      <div className="pointer-events-none absolute -bottom-24 right-16 h-80 w-80 rounded-full bg-sky-300/20" />
 
-      <motion.div
-        initial={{ opacity: 0, y: 18, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        className="sft-card-3d relative z-10 flex w-full max-w-[440px] flex-col items-center rounded-[32px] p-8"
-      >
+      <div className="sft-card-3d relative z-10 flex w-full max-w-[440px] flex-col items-center rounded-[32px] p-8">
         {/* Top Notice Banner (Remote Kill-Switch / Lock Notice) */}
         <AnimatePresence>
           {lockNotice && (
@@ -189,26 +195,15 @@ export function LockScreen({
             return (
               <div
                 key={idx}
-                className={`sft-well-3d flex h-12 w-11 items-center justify-center rounded-2xl text-lg font-extrabold transition-all ${
+                className={`sft-well-3d flex h-12 w-11 items-center justify-center rounded-2xl text-lg font-extrabold ${
                   isActive ? "ring-2 ring-indigo-400/70" : ""
                 }`}
               >
-                <AnimatePresence mode="popLayout">
-                  {char ? (
-                    <motion.span
-                      key={`${idx}-${char}`}
-                      initial={{ scale: 0.4, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0.4, opacity: 0 }}
-                      transition={{ type: "spring", stiffness: 450, damping: 24 }}
-                      className="text-indigo-700"
-                    >
-                      {char}
-                    </motion.span>
-                  ) : (
-                    <span className="h-2 w-2 rounded-full bg-slate-400/40" />
-                  )}
-                </AnimatePresence>
+                {char ? (
+                  <span className="text-indigo-700">{char}</span>
+                ) : (
+                  <span className="h-2 w-2 rounded-full bg-slate-400/40" />
+                )}
               </div>
             );
           })}
@@ -280,7 +275,7 @@ export function LockScreen({
         <p className="mt-4 text-[11px] font-medium text-slate-400">
           Zero-trace ephemeral sandbox · Auto-wipes on lock or exit
         </p>
-      </motion.div>
+      </div>
     </div>
   );
 }

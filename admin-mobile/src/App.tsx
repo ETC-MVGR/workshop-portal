@@ -44,9 +44,9 @@ export default function App() {
   const [data, setData] = useState<AdminWorkshopData>({
     status: "LOCKED",
     workshopTitle: "University Lab Workshop",
-    activePin: generateSixDigitPin(),
+    activePin: "------",
     decryptionKey: "",
-    pinVersion: Date.now(),
+    pinVersion: 0,
     autoRotateMinutes: 0,
   });
   const [keyInput, setKeyInput] = useState("");
@@ -106,6 +106,9 @@ export default function App() {
     setSavedNotice(null);
     try {
       const next = { ...data, ...patch };
+      if (!/^\d{6}$/.test(next.activePin)) {
+        next.activePin = generateSixDigitPin();
+      }
       if (next.status === "OPEN" && !next.decryptionKey.trim()) {
         throw new Error(
           "Decryption Key Vault is empty — paste and save your 64-char Hex key below before opening."

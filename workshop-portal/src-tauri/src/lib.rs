@@ -34,7 +34,7 @@ fn get_session_status(state: State<SessionManager>) -> bool {
 }
 
 #[tauri::command]
-async fn unlock_and_launch(
+async fn unlock_workspace(
     app: AppHandle,
     state: State<'_, SessionManager>,
     decryption_key: String,
@@ -87,7 +87,7 @@ async fn unlock_and_launch(
         e.to_string()
     })?;
 
-    let exe_path = find_antigravity_executable(&session_dir).map_err(|e| {
+    let _exe_path = find_antigravity_executable(&session_dir).map_err(|e| {
         cleanup_ephemeral_dir(&session_dir);
         if let Ok(mut guard) = state.session_dir.lock() {
             *guard = None;
@@ -95,27 +95,50 @@ async fn unlock_and_launch(
         e.to_string()
     })?;
 
-    let mut child = spawn_isolated_antigravity(&exe_path, &session_dir).map_err(|e| {
-        cleanup_ephemeral_dir(&session_dir);
-        if let Ok(mut guard) = state.session_dir.lock() {
-            *guard = None;
+    state.stop_dock_flag.store(false, Ordering::SeqCst);
+    state.active.store(true, Ordering::SeqCst);
+
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.maximize();
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn launch_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Result<(), String> {
+    if !state.active.load(Ordering::SeqCst) {
+        return Err("Workspace is locked".to_string());
+    }
+
+    let session_dir = state
+        .session_dir
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .ok_or_else(|| "Ephemeral session directory not initialized".to_string())?;
+
+    if let Ok(Some(existing_pid)) = state.child_pid.lock().map(|g| *g) {
+        if is_session_process_alive(existing_pid, &session_dir) {
+            return Ok(());
         }
-        e.to_string()
-    })?;
+    }
+
+    let exe_path = find_antigravity_executable(&session_dir).map_err(|e| e.to_string())?;
+    let mut child = spawn_isolated_antigravity(&exe_path, &session_dir).map_err(|e| e.to_string())?;
 
     let pid = child.id();
     state.stop_dock_flag.store(false, Ordering::SeqCst);
-    state.active.store(true, Ordering::SeqCst);
     if let Ok(mut guard) = state.child_pid.lock() {
         *guard = Some(pid);
     }
 
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.maximize();
         window_dock::start_window_docking(window, pid, state.stop_dock_flag.clone());
     }
 
-    // Monitor session processes so if the user closes Antigravity manually, we wipe & re-lock.
-    // Polling is_session_process_alive handles launcher handoffs without premature wipes.
+    // Monitor Antigravity; if the user closes it while unlocked, return to the desktop view.
     let app_for_wait = app.clone();
     let session_dir_for_wait = session_dir.clone();
     thread::spawn(move || {
@@ -132,13 +155,11 @@ async fn unlock_and_launch(
         }
         let mgr = app_for_wait.state::<SessionManager>();
         if mgr.active.load(Ordering::SeqCst) {
-            mgr.terminate_and_wipe();
-            let _ = app_for_wait.emit(
-                "session-ended",
-                SessionEndedEvent {
-                    reason: "Application exited — ephemeral workspace wiped".to_string(),
-                },
-            );
+            mgr.stop_dock_flag.store(true, Ordering::SeqCst);
+            if let Ok(mut guard) = mgr.child_pid.lock() {
+                *guard = None;
+            }
+            let _ = app_for_wait.emit("antigravity-exited", ());
         }
     });
 
@@ -185,7 +206,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_session_status,
-            unlock_and_launch,
+            unlock_workspace,
+            launch_antigravity,
             lock_and_wipe
         ])
         .run(tauri::generate_context!())
