@@ -1,0 +1,36 @@
+[package]
+name = "workshop-portal"
+version = "0.1.0"
+description = "WorkshopPortal — Ephemeral Cross-Platform App Wrapper"
+authors = ["WorkshopPortal"]
+edition = "2021"
+
+[lib]
+name = "workshop_portal_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Embeds the built frontend into the binary (required for release builds)
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+aes-gcm = "0.10"
+hex = "0.4"
+base64 = "0.22"
+tar = "0.4"
+zstd = "0.13"
+sysinfo = "0.33"
+anyhow = "1.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+] }

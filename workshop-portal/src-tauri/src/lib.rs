@@ -1,0 +1,193 @@
+mod crypto;
+mod process;
+mod window_dock;
+
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+use process::{
+    cleanup_all_ephemeral_dirs, cleanup_ephemeral_dir, create_secure_session_dir,
+    ephemeral_session_dir, find_antigravity_executable, is_another_instance_running,
+    is_session_process_alive, spawn_isolated_antigravity, SessionManager,
+};
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DecryptionProgressEvent {
+    percent: u8,
+    stage: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionEndedEvent {
+    reason: String,
+}
+
+#[tauri::command]
+fn get_session_status(state: State<SessionManager>) -> bool {
+    state.active.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+async fn unlock_and_launch(
+    app: AppHandle,
+    state: State<'_, SessionManager>,
+    decryption_key: String,
+) -> Result<(), String> {
+    if state.active.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+
+    let key_bytes = crypto::parse_decryption_key(&decryption_key).map_err(|e| e.to_string())?;
+    let resource_dir = app.path().resource_dir().ok();
+    let pak_path = crypto::resolve_runtime_pak(resource_dir.as_deref()).ok();
+    let session_dir = ephemeral_session_dir();
+
+    // Ensure clean slate before extraction
+    state.cancel_extract_flag.store(false, Ordering::SeqCst);
+    cleanup_ephemeral_dir(&session_dir);
+    create_secure_session_dir(&session_dir).map_err(|e| e.to_string())?;
+
+    if let Ok(mut guard) = state.session_dir.lock() {
+        *guard = Some(session_dir.clone());
+    }
+
+    let app_handle = app.clone();
+    let cancel_flag = state.cancel_extract_flag.clone();
+    let session_dir_for_extract = session_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crypto::decrypt_and_extract_auto(
+            pak_path.as_deref(),
+            &key_bytes,
+            &session_dir_for_extract,
+            &cancel_flag,
+            |pct, stage| {
+                let _ = app_handle.emit(
+                    "decryption-progress",
+                    DecryptionProgressEvent {
+                        percent: pct,
+                        stage: stage.to_string(),
+                    },
+                );
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("Decryption worker panicked: {}", e))?
+    .map_err(|e| {
+        cleanup_ephemeral_dir(&session_dir);
+        if let Ok(mut guard) = state.session_dir.lock() {
+            *guard = None;
+        }
+        e.to_string()
+    })?;
+
+    let exe_path = find_antigravity_executable(&session_dir).map_err(|e| {
+        cleanup_ephemeral_dir(&session_dir);
+        if let Ok(mut guard) = state.session_dir.lock() {
+            *guard = None;
+        }
+        e.to_string()
+    })?;
+
+    let mut child = spawn_isolated_antigravity(&exe_path, &session_dir).map_err(|e| {
+        cleanup_ephemeral_dir(&session_dir);
+        if let Ok(mut guard) = state.session_dir.lock() {
+            *guard = None;
+        }
+        e.to_string()
+    })?;
+
+    let pid = child.id();
+    state.stop_dock_flag.store(false, Ordering::SeqCst);
+    state.active.store(true, Ordering::SeqCst);
+    if let Ok(mut guard) = state.child_pid.lock() {
+        *guard = Some(pid);
+    }
+
+    if let Some(window) = app.get_webview_window("main") {
+        window_dock::start_window_docking(window, pid, state.stop_dock_flag.clone());
+    }
+
+    // Monitor session processes so if the user closes Antigravity manually, we wipe & re-lock.
+    // Polling is_session_process_alive handles launcher handoffs without premature wipes.
+    let app_for_wait = app.clone();
+    let session_dir_for_wait = session_dir.clone();
+    thread::spawn(move || {
+        loop {
+            let _ = child.try_wait();
+            if !is_session_process_alive(pid, &session_dir_for_wait) {
+                break;
+            }
+            let mgr = app_for_wait.state::<SessionManager>();
+            if !mgr.active.load(Ordering::SeqCst) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(1000));
+        }
+        let mgr = app_for_wait.state::<SessionManager>();
+        if mgr.active.load(Ordering::SeqCst) {
+            mgr.terminate_and_wipe();
+            let _ = app_for_wait.emit(
+                "session-ended",
+                SessionEndedEvent {
+                    reason: "Application exited — ephemeral workspace wiped".to_string(),
+                },
+            );
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+fn lock_and_wipe(
+    app: AppHandle,
+    state: State<SessionManager>,
+    reason: Option<String>,
+) -> Result<(), String> {
+    state.cancel_extract_flag.store(true, Ordering::SeqCst);
+    state.terminate_and_wipe();
+    let _ = app.emit(
+        "session-ended",
+        SessionEndedEvent {
+            reason: reason.unwrap_or_else(|| "Session Locked by Instructor".to_string()),
+        },
+    );
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(SessionManager::new())
+        .setup(|_app| {
+            // Startup Hygiene: wipe any leftover ephemeral directories from a previous crash/power-loss,
+            // only if no other WorkshopPortal instance is running.
+            if !is_another_instance_running() {
+                cleanup_all_ephemeral_dirs();
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { .. } = event {
+                let state = window.state::<SessionManager>();
+                state.cancel_extract_flag.store(true, Ordering::SeqCst);
+                state.terminate_and_wipe();
+                // Brief pause to let OS release handles before process exit
+                thread::sleep(Duration::from_millis(80));
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_session_status,
+            unlock_and_launch,
+            lock_and_wipe
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running WorkshopPortal");
+}

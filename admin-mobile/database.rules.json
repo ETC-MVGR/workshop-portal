@@ -1,0 +1,21 @@
+{
+  "rules": {
+    "workshop": {
+      "public": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email === 'etcmvgr2024@gmail.com'"
+      },
+      "admin": {
+        ".read": "auth != null && auth.token.email === 'etcmvgr2024@gmail.com'",
+        ".write": "auth != null && auth.token.email === 'etcmvgr2024@gmail.com'"
+      },
+      "vault": {
+        ".read": false,
+        ".write": "auth != null && auth.token.email === 'etcmvgr2024@gmail.com'",
+        "$pin": {
+          ".read": "root.child('workshop/public/status').val() === 'OPEN' && data.exists()"
+        }
+      }
+    }
+  }
+}

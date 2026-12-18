@@ -1,0 +1,11 @@
+*.pak
+.env
+.env.*
+!.env.example
+node_modules/
+target/
+dist/
+.wrangler/
+.cloudflare/
+firebase-debug.log
+website/public/downloads/*.exe

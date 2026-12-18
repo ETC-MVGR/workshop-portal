@@ -1,0 +1,15 @@
+[package]
+name = "packer-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Encrypts an extracted Antigravity directory into a single runtime.pak archive (tar + zstd + AES-256-GCM)"
+
+[dependencies]
+aes-gcm = "0.10"
+clap = { version = "4.5", features = ["derive"] }
+hex = "0.4"
+rand = "0.8"
+tar = "0.4"
+zstd = "0.13"
+anyhow = "1.0"
+base64 = "0.22"
