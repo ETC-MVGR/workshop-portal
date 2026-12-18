@@ -92,33 +92,44 @@ pub fn cleanup_all_ephemeral_dirs() {
 }
 
 /// Finds the official Antigravity executable inside the extracted ephemeral directory.
+/// Finds the official Antigravity executable inside the extracted ephemeral directory
+/// (preferring any in-session updated binary in `localappdata/Programs` if present).
 pub fn find_antigravity_executable(root: &Path) -> Result<PathBuf> {
     #[cfg(target_os = "windows")]
     let target_names = ["Antigravity.exe", "antigravity.exe"];
     #[cfg(not(target_os = "windows"))]
     let target_names = ["antigravity", "Antigravity"];
 
-    // Breadth-first search up to depth 3 so both flat and nested archives work.
-    let mut queue = vec![(root.to_path_buf(), 0usize)];
-    while let Some((dir, depth)) = queue.pop() {
-        if depth > 3 {
-            continue;
-        }
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if target_names.iter().any(|t| t.eq_ignore_ascii_case(name)) {
-                        ensure_executable(&path)?;
-                        return Ok(path);
+    let local_programs = root.join("localappdata").join("Programs");
+    let search_roots = if local_programs.is_dir() {
+        vec![local_programs, root.to_path_buf()]
+    } else {
+        vec![root.to_path_buf()]
+    };
+
+    for search_root in search_roots {
+        // Breadth-first search up to depth 3 so both flat and nested archives work.
+        let mut queue = vec![(search_root, 0usize)];
+        while let Some((dir, depth)) = queue.pop() {
+            if depth > 3 {
+                continue;
+            }
+            let entries = match fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        if target_names.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+                            ensure_executable(&path)?;
+                            return Ok(path);
+                        }
                     }
+                } else if path.is_dir() {
+                    queue.push((path, depth + 1));
                 }
-            } else if path.is_dir() {
-                queue.push((path, depth + 1));
             }
         }
     }
@@ -148,16 +159,43 @@ fn ensure_executable(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Spawns Antigravity with strict portable isolation flags so zero files touch %APPDATA% or ~/.config.
+/// Spawns Antigravity with strict portable isolation flags and isolated user/config env vars
+/// so zero credentials or files leak from or touch the host %USERPROFILE%, %APPDATA%, or ~/.config.
+/// Auto-updates remain enabled inside the isolated sandbox `session_dir` (VM-like behavior).
 pub fn spawn_isolated_antigravity(exe_path: &Path, session_dir: &Path) -> Result<Child> {
     let user_data_dir = session_dir.join("user_data");
     let extensions_dir = session_dir.join("extensions");
-    fs::create_dir_all(&user_data_dir)?;
-    fs::create_dir_all(&extensions_dir)?;
+    let home_dir = session_dir.join("home");
+    let appdata_dir = session_dir.join("appdata");
+    let local_appdata_dir = session_dir.join("localappdata");
+    let xdg_config_dir = session_dir.join("xdg_config");
+    let xdg_data_dir = session_dir.join("xdg_data");
+    let xdg_cache_dir = session_dir.join("xdg_cache");
+
+    for dir in [
+        &user_data_dir,
+        &extensions_dir,
+        &home_dir,
+        &appdata_dir,
+        &local_appdata_dir,
+        &xdg_config_dir,
+        &xdg_data_dir,
+        &xdg_cache_dir,
+    ] {
+        fs::create_dir_all(dir)?;
+    }
 
     let mut cmd = Command::new(exe_path);
     cmd.arg(format!("--user-data-dir={}", user_data_dir.display()))
-        .arg(format!("--extensions-dir={}", extensions_dir.display()));
+        .arg(format!("--extensions-dir={}", extensions_dir.display()))
+        .env("HOME", &home_dir)
+        .env("USERPROFILE", &home_dir)
+        .env("APPDATA", &appdata_dir)
+        .env("LOCALAPPDATA", &local_appdata_dir)
+        .env("XDG_CONFIG_HOME", &xdg_config_dir)
+        .env("XDG_DATA_HOME", &xdg_data_dir)
+        .env("XDG_STATE_HOME", &xdg_data_dir)
+        .env("XDG_CACHE_HOME", &xdg_cache_dir);
 
     #[cfg(target_os = "linux")]
     cmd.arg("--no-sandbox");
@@ -238,9 +276,30 @@ pub fn is_session_process_alive(root_pid: u32, session_dir: &Path) -> bool {
     false
 }
 
+/// Finds a running Antigravity process whose executable resides inside `session_dir`
+/// (used to re-attach docking after an in-sandbox "Restart to update").
+pub fn find_session_antigravity_pid(session_dir: &Path) -> Option<u32> {
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+
+    for (pid, proc_info) in sys.processes() {
+        if let Some(exe) = proc_info.exe() {
+            if exe.starts_with(session_dir) {
+                if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
+                    if name.to_ascii_lowercase().contains("antigravity") {
+                        return Some(pid.as_u32());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Global session state managed by Tauri with guaranteed Drop cleanup.
 pub struct SessionManager {
     pub child_pid: Mutex<Option<u32>>,
+    pub docked_hwnd: Mutex<Option<isize>>,
     pub session_dir: Mutex<Option<PathBuf>>,
     pub stop_dock_flag: Arc<AtomicBool>,
     pub cancel_extract_flag: Arc<AtomicBool>,
@@ -251,6 +310,7 @@ impl SessionManager {
     pub fn new() -> Self {
         Self {
             child_pid: Mutex::new(None),
+            docked_hwnd: Mutex::new(None),
             session_dir: Mutex::new(None),
             stop_dock_flag: Arc::new(AtomicBool::new(false)),
             cancel_extract_flag: Arc::new(AtomicBool::new(false)),
@@ -264,6 +324,10 @@ impl SessionManager {
         self.active.store(false, Ordering::SeqCst);
 
         let dir = self.session_dir.lock().ok().and_then(|mut g| g.take());
+
+        if let Ok(mut guard) = self.docked_hwnd.lock() {
+            *guard = None;
+        }
 
         if let Ok(mut guard) = self.child_pid.lock() {
             if let Some(pid) = guard.take() {

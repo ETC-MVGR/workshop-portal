@@ -30,6 +30,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "nsis": {
+        "compression": "none"
+      }
+    },
     "resources": {
       "../../runtime.pak": "runtime.pak"
     },

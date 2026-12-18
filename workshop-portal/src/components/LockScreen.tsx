@@ -147,7 +147,7 @@ export function LockScreen({
                   {progressPercent}%
                 </span>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  Decrypt
+                  Loading
                 </span>
               </div>
             </>
@@ -265,15 +265,15 @@ export function LockScreen({
           <Sparkles className="h-4 w-4" />
           <span>
             {phase === "DECRYPTING"
-              ? "Decrypting Runtime..."
+              ? "Preparing Workspace..."
               : phase === "VERIFYING"
               ? "Validating PIN..."
-              : "Unlock Ephemeral Workspace"}
+              : "Unlock Workspace"}
           </span>
         </button>
 
         <p className="mt-4 text-[11px] font-medium text-slate-400">
-          Zero-trace ephemeral sandbox · Auto-wipes on lock or exit
+          Campus Lab Workspace
         </p>
       </div>
     </div>

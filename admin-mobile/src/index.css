@@ -1,43 +1,93 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --canvas: #eef2f7;
+    --surface: #f6f9fc;
+    --well: #e1e7f0;
+    --ink: #0f172a;
+    --ink-secondary: #475569;
+    --ink-muted: #64748b;
+    --accent: #3b4fe4;
+    --accent-deep: #2f3fd1;
+    --emerald: #059669;
+    --crimson: #dc2626;
+  }
+
   body {
     font-family: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background: radial-gradient(circle at 20% 10%, #f4f7fc 0%, #e6ecf4 55%, #dce4ef 100%);
+    background: radial-gradient(circle at 14% 8%, #f9fbfe 0%, #eef2f7 52%, #e4eaf3 100%);
+    color: var(--ink);
     min-height: 100dvh;
   }
 }
 
+/* Sculpted Ceramic Soft UI 3D (tinted blue-slate shadows, zero muddy gray) */
 .sft-card-3d {
-  background: linear-gradient(145deg, #f4f8fd, #e3eaf4);
+  background: linear-gradient(145deg, #fafcff 0%, #e9eff7 100%);
   box-shadow:
-    12px 12px 28px rgba(174, 187, 206, 0.65),
-    -10px -10px 24px rgba(255, 255, 255, 0.92),
-    inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.65);
+    12px 16px 32px rgba(30, 58, 95, 0.11),
+    2px 4px 8px rgba(30, 58, 95, 0.04),
+    -10px -10px 24px rgba(255, 255, 255, 0.96),
+    inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-right-color: rgba(148, 163, 184, 0.16);
+  border-bottom-color: rgba(148, 163, 184, 0.18);
 }
 
 .sft-well-3d {
-  background: linear-gradient(145deg, #d7dfeb, #e8eef6);
+  background: linear-gradient(145deg, #dde5f0 0%, #ebf0f7 100%);
   box-shadow:
-    inset 5px 5px 10px rgba(168, 181, 201, 0.62),
-    inset -4px -4px 9px rgba(255, 255, 255, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.45);
+    inset 4px 4px 10px rgba(30, 58, 95, 0.12),
+    inset -3px -3px 8px rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.16);
 }
 
 .sft-btn-3d {
-  background: linear-gradient(145deg, #f5f8fd, #e1e8f2);
+  background: linear-gradient(145deg, #fafcff 0%, #e8eef6 100%);
   box-shadow:
-    6px 6px 14px rgba(174, 187, 206, 0.6),
-    -5px -5px 12px rgba(255, 255, 255, 0.95),
-    inset 1px 1px 1.5px rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 120ms ease;
+    5px 7px 14px rgba(30, 58, 95, 0.10),
+    -4px -4px 10px rgba(255, 255, 255, 0.96),
+    inset 1px 1px 1.5px rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-bottom-color: rgba(148, 163, 184, 0.18);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+}
+
+.sft-btn-3d:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    7px 10px 18px rgba(30, 58, 95, 0.13),
+    -5px -5px 12px rgba(255, 255, 255, 0.98),
+    inset 1px 1px 2px rgba(255, 255, 255, 1);
 }
 
 .sft-btn-3d:active:not(:disabled) {
   transform: translateY(1.5px) scale(0.985);
   box-shadow:
-    inset 4px 4px 8px rgba(168, 181, 201, 0.6),
-    inset -3px -3px 7px rgba(255, 255, 255, 0.85);
+    inset 3px 3px 8px rgba(30, 58, 95, 0.14),
+    inset -2px -2px 6px rgba(255, 255, 255, 0.9);
+}
+
+.sft-btn-primary-3d {
+  background: linear-gradient(145deg, #3b4fe4 0%, #2f3fd1 100%);
+  color: #ffffff;
+  box-shadow:
+    6px 10px 22px rgba(47, 63, 209, 0.30),
+    -3px -3px 10px rgba(255, 255, 255, 0.85),
+    inset 1px 1px 1.5px rgba(165, 180, 252, 0.45);
+  border: 1px solid rgba(59, 79, 228, 0.6);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+}
+
+.sft-btn-primary-3d:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    8px 12px 26px rgba(47, 63, 209, 0.36),
+    -4px -4px 12px rgba(255, 255, 255, 0.9),
+    inset 1px 1px 2px rgba(199, 210, 254, 0.55);
+}
+
+.sft-btn-primary-3d:active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.985);
 }

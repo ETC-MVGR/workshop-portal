@@ -120,6 +120,19 @@ fn launch_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Resul
 
     if let Ok(Some(existing_pid)) = state.child_pid.lock().map(|g| *g) {
         if is_session_process_alive(existing_pid, &session_dir) {
+            if window_dock::restore_docked_window(&app, &state) {
+                return Ok(());
+            }
+            // Process is alive without a docked window -> re-attach docking
+            if let Some(window) = app.get_webview_window("main") {
+                state.stop_dock_flag.store(false, Ordering::SeqCst);
+                window_dock::start_window_docking(
+                    app.clone(),
+                    window,
+                    existing_pid,
+                    state.stop_dock_flag.clone(),
+                );
+            }
             return Ok(());
         }
     }
@@ -135,16 +148,55 @@ fn launch_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Resul
 
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.maximize();
-        window_dock::start_window_docking(window, pid, state.stop_dock_flag.clone());
+        window_dock::start_window_docking(
+            app.clone(),
+            window,
+            pid,
+            state.stop_dock_flag.clone(),
+        );
     }
 
-    // Monitor Antigravity; if the user closes it while unlocked, return to the desktop view.
+    // Monitor Antigravity; if the user closes it while unlocked, wait briefly for any
+    // in-sandbox "Restart to update" relaunch before returning to the desktop view.
     let app_for_wait = app.clone();
     let session_dir_for_wait = session_dir.clone();
     thread::spawn(move || {
+        let mut current_pid = pid;
         loop {
             let _ = child.try_wait();
-            if !is_session_process_alive(pid, &session_dir_for_wait) {
+            if !is_session_process_alive(current_pid, &session_dir_for_wait) {
+                // Grace period for updater relaunch inside session_dir
+                let mut relaunched_pid = None;
+                for _ in 0..8 {
+                    thread::sleep(Duration::from_millis(500));
+                    let mgr = app_for_wait.state::<SessionManager>();
+                    if !mgr.active.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if let Some(new_pid) = process::find_session_antigravity_pid(&session_dir_for_wait) {
+                        relaunched_pid = Some(new_pid);
+                        break;
+                    }
+                }
+                if let Some(new_pid) = relaunched_pid {
+                    current_pid = new_pid;
+                    let mgr = app_for_wait.state::<SessionManager>();
+                    mgr.stop_dock_flag.store(true, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(100));
+                    mgr.stop_dock_flag.store(false, Ordering::SeqCst);
+                    if let Ok(mut guard) = mgr.child_pid.lock() {
+                        *guard = Some(new_pid);
+                    }
+                    if let Some(window) = app_for_wait.get_webview_window("main") {
+                        window_dock::start_window_docking(
+                            app_for_wait.clone(),
+                            window,
+                            new_pid,
+                            mgr.stop_dock_flag.clone(),
+                        );
+                    }
+                    continue;
+                }
                 break;
             }
             let mgr = app_for_wait.state::<SessionManager>();
@@ -156,6 +208,9 @@ fn launch_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Resul
         let mgr = app_for_wait.state::<SessionManager>();
         if mgr.active.load(Ordering::SeqCst) {
             mgr.stop_dock_flag.store(true, Ordering::SeqCst);
+            if let Ok(mut guard) = mgr.docked_hwnd.lock() {
+                *guard = None;
+            }
             if let Ok(mut guard) = mgr.child_pid.lock() {
                 *guard = None;
             }
@@ -164,6 +219,15 @@ fn launch_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Resul
     });
 
     Ok(())
+}
+
+#[tauri::command]
+fn toggle_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Result<String, String> {
+    if !state.active.load(Ordering::SeqCst) {
+        return Err("Workspace is locked".to_string());
+    }
+    let result = window_dock::toggle_docked_window(&app, &state);
+    Ok(result.to_string())
 }
 
 #[tauri::command]
@@ -208,6 +272,7 @@ pub fn run() {
             get_session_status,
             unlock_workspace,
             launch_antigravity,
+            toggle_antigravity,
             lock_and_wipe
         ])
         .run(tauri::generate_context!())

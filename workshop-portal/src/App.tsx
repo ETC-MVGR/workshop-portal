@@ -33,6 +33,7 @@ export default function App() {
   const [lockNotice, setLockNotice] = useState<string | null>(null);
   const [sessionActive, setSessionActive] = useState(false);
   const [antigravityRunning, setAntigravityRunning] = useState(false);
+  const [antigravityMinimized, setAntigravityMinimized] = useState(false);
   const [launchingAntigravity, setLaunchingAntigravity] = useState(false);
   const [startedAt, setStartedAt] = useState<number>(Date.now());
 
@@ -49,6 +50,7 @@ export default function App() {
     unlockedPinVersionRef.current = null;
     setSessionActive(false);
     setAntigravityRunning(false);
+    setAntigravityMinimized(false);
     setLaunchingAntigravity(false);
     setPhase("IDLE");
     setProgressPercent(0);
@@ -86,16 +88,10 @@ export default function App() {
         setWorkshopState(nextState);
         setConnected(isConn);
 
-        // Remote Kill-Switch: if status becomes LOCKED or pinVersion rotates while active
-        if (sessionActiveRef.current) {
-          if (nextState.status !== "OPEN") {
-            void triggerRemoteLock("Session Locked by Instructor");
-          } else if (
-            unlockedPinVersionRef.current !== null &&
-            nextState.pinVersion !== unlockedPinVersionRef.current
-          ) {
-            void triggerRemoteLock("Workshop PIN rotated by Instructor — Session Locked");
-          }
+        // Remote Kill-Switch: only lock & wipe when instructor switches to EXAM MODE / LOCKED.
+        // Rotating the PIN or refreshing the admin app never interrupts already-unlocked sessions.
+        if (sessionActiveRef.current && nextState.status !== "OPEN") {
+          void triggerRemoteLock("Session Locked by Instructor");
         }
       },
       (err) => {
@@ -117,6 +113,7 @@ export default function App() {
         unlockedPinVersionRef.current = null;
         setSessionActive(false);
         setAntigravityRunning(false);
+        setAntigravityMinimized(false);
         setLaunchingAntigravity(false);
         setPhase("IDLE");
         setProgressPercent(0);
@@ -126,14 +123,34 @@ export default function App() {
 
     const unlistenAgyExitedPromise = listen("antigravity-exited", () => {
       setAntigravityRunning(false);
+      setAntigravityMinimized(false);
       setLaunchingAntigravity(false);
     });
+
+    const unlistenAgyWindowStatePromise = listen<"visible" | "minimized" | "closed">(
+      "antigravity-window-state",
+      (event) => {
+        if (event.payload === "minimized") {
+          setAntigravityRunning(true);
+          setAntigravityMinimized(true);
+        } else if (event.payload === "closed") {
+          setAntigravityRunning(false);
+          setAntigravityMinimized(false);
+          setLaunchingAntigravity(false);
+        } else if (event.payload === "visible") {
+          setAntigravityRunning(true);
+          setAntigravityMinimized(false);
+          setLaunchingAntigravity(false);
+        }
+      }
+    );
 
     return () => {
       unsubFirebase();
       void unlistenProgressPromise.then((fn) => fn());
       void unlistenEndedPromise.then((fn) => fn());
       void unlistenAgyExitedPromise.then((fn) => fn());
+      void unlistenAgyWindowStatePromise.then((fn) => fn());
     };
   }, [triggerRemoteLock]);
 
@@ -178,12 +195,13 @@ export default function App() {
         unlockedPinVersionRef.current = workshopState.pinVersion;
         setPhase("DECRYPTING");
         setProgressPercent(1);
-        setProgressStage("Decrypting runtime.pak...");
+        setProgressStage("Preparing workspace...");
 
         await invoke("unlock_workspace", { decryptionKey });
         setStartedAt(Date.now());
         setSessionActive(true);
         setAntigravityRunning(false);
+        setAntigravityMinimized(false);
         setPhase("IDLE");
       } catch (err) {
         unlockedPinVersionRef.current = null;
@@ -200,6 +218,7 @@ export default function App() {
     try {
       await invoke("launch_antigravity");
       setAntigravityRunning(true);
+      setAntigravityMinimized(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -207,14 +226,35 @@ export default function App() {
     }
   }, []);
 
+  const handleTaskbarToggleAntigravity = useCallback(async () => {
+    if (!antigravityRunning) {
+      await handleLaunchAntigravity();
+      return;
+    }
+    try {
+      const result = await invoke<string>("toggle_antigravity");
+      if (result === "none") {
+        await handleLaunchAntigravity();
+      } else if (result === "minimized") {
+        setAntigravityMinimized(true);
+      } else if (result === "visible") {
+        setAntigravityMinimized(false);
+      }
+    } catch {
+      await handleLaunchAntigravity();
+    }
+  }, [antigravityRunning, handleLaunchAntigravity]);
+
   if (sessionActive) {
     return (
       <WorkspaceBar
         workshopTitle={workshopState.workshopTitle}
         startedAt={startedAt}
         antigravityRunning={antigravityRunning}
+        antigravityMinimized={antigravityMinimized}
         launchingAntigravity={launchingAntigravity}
         onLaunchAntigravity={() => void handleLaunchAntigravity()}
+        onTaskbarToggleAntigravity={() => void handleTaskbarToggleAntigravity()}
         onManualLock={() => void triggerRemoteLock("Locked manually on workstation")}
       />
     );

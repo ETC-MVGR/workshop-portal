@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { motion } from "motion/react";
 import {
+  Check,
+  Copy,
   Eye,
   EyeOff,
   KeyRound,
@@ -46,6 +48,7 @@ export default function App() {
     workshopTitle: "University Lab Workshop",
     activePin: "------",
     decryptionKey: "",
+    keyV1: "",
     pinVersion: 0,
     autoRotateMinutes: 0,
   });
@@ -56,6 +59,7 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [copiedPin, setCopiedPin] = useState(false);
 
   useEffect(() => {
     return onAuthStateChanged(auth, (u) => {
@@ -185,219 +189,314 @@ export default function App() {
   }
 
   const isOpen = data.status === "OPEN";
+  const vaultArmed = Boolean(data.decryptionKey.trim());
+
+  const handleCopyPin = () => {
+    if (!/^\d{6}$/.test(data.activePin)) return;
+    void navigator.clipboard.writeText(data.activePin);
+    setCopiedPin(true);
+    setTimeout(() => setCopiedPin(false), 1500);
+  };
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-4 p-4 pb-10">
-      {/* Header */}
-      <header className="sft-card-3d flex items-center justify-between rounded-2xl px-4 py-3">
-        <div className="flex items-center gap-2.5">
-          <div className="sft-well-3d flex h-9 w-9 items-center justify-center rounded-xl text-indigo-600">
+    <div className="mx-auto flex min-h-dvh w-full max-w-4xl flex-col justify-center gap-5 px-4 py-6 sm:px-6">
+      {/* Compact Top Bar */}
+      <header className="sft-card-3d flex flex-wrap items-center justify-between gap-3 rounded-3xl px-5 py-3.5">
+        <div className="flex items-center gap-3">
+          <div className="sft-well-3d flex h-10 w-10 items-center justify-center rounded-2xl text-[#3b4fe4]">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-xs font-extrabold text-slate-800">
-              Mobile Admin Lock
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-extrabold tracking-tight text-[#0f172a]">
+                WorkshopPortal Admin
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  vaultArmed
+                    ? "bg-[#ecfdf5] text-[#065f46] ring-1 ring-[#059669]/20"
+                    : "bg-[#fef2f2] text-[#991b1b] ring-1 ring-[#dc2626]/20"
+                }`}
+              >
+                {vaultArmed ? "Vault Armed" : "Vault Empty"}
+              </span>
             </div>
-            <div className="text-[11px] font-medium text-slate-500">
-              {user.email}
+            <div className="text-[11px] font-medium text-[#64748b]">
+              {data.workshopTitle}
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void signOutAdmin()}
-          aria-label="Sign out"
-          className="sft-btn-3d flex h-9 w-9 items-center justify-center rounded-xl text-slate-600"
-        >
-          <LogOut className="h-4 w-4" />
-        </button>
+
+        <div className="flex items-center gap-2.5">
+          <span className="hidden rounded-full bg-white/60 px-3 py-1.5 text-[11px] font-semibold text-slate-600 sm:inline">
+            {user.email}
+          </span>
+          <button
+            type="button"
+            onClick={() => void signOutAdmin()}
+            aria-label="Sign out"
+            className="sft-btn-3d flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-slate-600"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </button>
+        </div>
       </header>
 
+      {/* Status Alerts */}
       {error && (
-        <div className="sft-well-3d rounded-2xl px-4 py-2.5 text-xs font-semibold text-rose-700">
+        <div className="sft-well-3d rounded-2xl px-4 py-2.5 text-center text-xs font-semibold text-rose-700">
           {error}
         </div>
       )}
       {savedNotice && (
-        <div className="sft-well-3d rounded-2xl px-4 py-2.5 text-xs font-semibold text-emerald-700">
+        <div className="sft-well-3d rounded-2xl px-4 py-2.5 text-center text-xs font-semibold text-emerald-700">
           {savedNotice}
         </div>
       )}
 
-      {/* Master Toggle Card */}
-      <motion.section
-        layout
-        className="sft-card-3d flex flex-col items-center rounded-[28px] p-5"
-      >
-        <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
-          Master Lab Control
-        </span>
-
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.97 }}
-          disabled={saving}
-          onClick={() => {
-            const effectiveKey = data.decryptionKey.trim() || keyInput.trim();
-            if (!isOpen && !isValidDecryptionKey(effectiveKey)) {
-              setError("Invalid key format: must be 64-character Hex (or 32-byte Base64) from packer-cli");
-              return;
-            }
-            void applyUpdate(
-              {
-                status: isOpen ? "LOCKED" : "OPEN",
-                decryptionKey: effectiveKey,
-                pinVersion: Date.now(),
-              },
-              isOpen ? "Exam Mode enabled — all lab PCs locked." : "Workshop OPEN — PIN active."
-            );
-          }}
-          className={`mt-3 flex h-24 w-full flex-col items-center justify-center rounded-3xl border transition-all ${
-            isOpen
-              ? "border-emerald-300/60 bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-[0_12px_28px_rgba(16,185,129,0.38)]"
-              : "border-rose-300/60 bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-[0_12px_28px_rgba(244,63,94,0.38)]"
-          }`}
-        >
-          <div className="flex items-center gap-2 text-lg font-black tracking-wide">
-            {isOpen ? (
-              <>
-                <Unlock className="h-6 w-6" />
-                <span>WORKSHOP OPEN</span>
-              </>
-            ) : (
-              <>
-                <Lock className="h-6 w-6" />
-                <span>EXAM MODE / LOCKED</span>
-              </>
-            )}
+      {/* Main 2-Column Command Grid */}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+        {/* Left: Active PIN Deck */}
+        <section className="sft-card-3d flex flex-col justify-between rounded-[30px] p-6 md:col-span-7">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500">
+              Active Workshop PIN
+            </span>
+            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-600">
+              Auto-Rotate: {data.autoRotateMinutes === 0 ? "Manual" : `${data.autoRotateMinutes}m`}
+            </span>
           </div>
-          <span className="mt-1 text-[11px] font-semibold opacity-90">
-            {isOpen
-              ? "Tap to immediately lock & wipe all lab PCs"
-              : "Tap to open workshop & allow PIN unlock"}
-          </span>
-        </motion.button>
-      </motion.section>
 
-      {/* Dynamic PIN Generator */}
-      <section className="sft-card-3d flex flex-col rounded-[28px] p-5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-            Active Workshop PIN
-          </span>
-          <span className="text-[11px] font-semibold text-indigo-600">
-            Auto-Rotate: {data.autoRotateMinutes === 0 ? "Off" : `${data.autoRotateMinutes}m`}
-          </span>
-        </div>
-
-        <div className="sft-well-3d mt-3 flex items-center justify-center rounded-2xl py-4">
-          <span className="font-mono text-4xl font-black tracking-[0.28em] text-indigo-700">
-            {data.activePin}
-          </span>
-        </div>
-
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() =>
-            void applyUpdate({
-              activePin: generateSixDigitPin(),
-              pinVersion: Date.now(),
-            })
-          }
-          className="sft-btn-3d mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl text-xs font-bold text-slate-700"
-        >
-          <RefreshCw className="h-4 w-4 text-indigo-600" />
-          <span>Rotate PIN Now (Terminates Active Sessions)</span>
-        </button>
-
-        <div className="mt-3 flex items-center gap-2">
-          <Timer className="h-4 w-4 shrink-0 text-slate-400" />
-          {([0, 15, 30] as const).map((mins) => (
+          <div className="sft-well-3d relative my-5 flex items-center justify-center rounded-2xl py-6">
+            <span className="font-mono text-4xl font-black tracking-[0.28em] text-[#0f172a] sm:text-5xl">
+              {data.activePin}
+            </span>
             <button
-              key={mins}
               type="button"
-              onClick={() => void applyUpdate({ autoRotateMinutes: mins })}
-              className={`sft-btn-3d flex-1 rounded-xl py-2 text-xs font-bold ${
-                data.autoRotateMinutes === mins
-                  ? "text-indigo-700 ring-2 ring-indigo-400/70"
-                  : "text-slate-500"
+              onClick={handleCopyPin}
+              aria-label="Copy PIN"
+              title="Copy PIN"
+              className="sft-btn-3d absolute right-3 flex h-9 w-9 items-center justify-center rounded-xl text-slate-600"
+            >
+              {copiedPin ? (
+                <Check className="h-4 w-4 text-emerald-600" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                void applyUpdate({
+                  activePin: generateSixDigitPin(),
+                  pinVersion: Date.now(),
+                })
+              }
+              className="sft-btn-3d flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-xs font-bold text-slate-700"
+            >
+              <RefreshCw className="h-4 w-4 text-indigo-600" />
+              <span>Rotate PIN Now</span>
+            </button>
+
+            <div className="flex items-center gap-2">
+              <Timer className="h-4 w-4 shrink-0 text-slate-400" />
+              {([0, 15, 30] as const).map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => void applyUpdate({ autoRotateMinutes: mins })}
+                  className={`sft-btn-3d flex-1 rounded-xl py-2 text-xs font-bold ${
+                    data.autoRotateMinutes === mins
+                      ? "text-indigo-700 ring-2 ring-indigo-400/70"
+                      : "text-slate-500"
+                  }`}
+                >
+                  {mins === 0 ? "Manual" : `${mins}m`}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] font-medium text-slate-400">
+              Keep this tab open and awake while auto-rotation is enabled.
+            </p>
+          </div>
+        </section>
+
+        {/* Right: Master Lab Control Kill-Switch */}
+        <motion.section
+          layout
+          className="sft-card-3d flex flex-col justify-between rounded-[30px] p-6 md:col-span-5"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500">
+              Master Lab Control
+            </span>
+            <span
+              className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                isOpen ? "text-emerald-600" : "text-rose-600"
               }`}
             >
-              {mins === 0 ? "Manual" : `${mins}m`}
-            </button>
-          ))}
-        </div>
-        <p className="mt-2 text-[11px] font-medium text-slate-500">
-          Keep this page open and awake while auto-rotation is enabled.
-        </p>
-      </section>
-
-      {/* Decryption Key Vault & Title */}
-      <section className="sft-card-3d flex flex-col gap-3 rounded-[28px] p-5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-500">
-            <KeyRound className="h-4 w-4 text-indigo-600" />
-            <span>Decryption Key Vault</span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isOpen ? "bg-emerald-500" : "bg-rose-500"
+                }`}
+              />
+              {isOpen ? "OPEN" : "LOCKED"}
+            </span>
           </div>
-          <span
-            className={`text-[11px] font-bold ${
-              data.decryptionKey.trim() ? "text-emerald-600" : "text-rose-600"
+
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.97 }}
+            disabled={saving}
+            onClick={() => {
+              const effectiveKey = data.decryptionKey.trim() || keyInput.trim();
+              if (!isOpen && !isValidDecryptionKey(effectiveKey)) {
+                setError(
+                  "Invalid key format: must be 64-character Hex (or 32-byte Base64) from packer-cli"
+                );
+                return;
+              }
+              void applyUpdate(
+                {
+                  status: isOpen ? "LOCKED" : "OPEN",
+                  decryptionKey: effectiveKey,
+                  pinVersion: Date.now(),
+                },
+                isOpen
+                  ? "Exam Mode enabled — all lab PCs locked."
+                  : "Workshop OPEN — PIN active."
+              );
+            }}
+            className={`mt-5 flex min-h-40 w-full flex-1 flex-col items-center justify-center rounded-3xl border px-4 py-6 text-center transition-all ${
+              isOpen
+                ? "border-emerald-300/50 bg-gradient-to-br from-[#059669] to-[#047857] text-white shadow-[0_14px_30px_rgba(5,150,105,0.34)]"
+                : "border-red-300/50 bg-gradient-to-br from-[#dc2626] to-[#b91c1c] text-white shadow-[0_14px_30px_rgba(220,38,38,0.34)]"
             }`}
           >
-            {data.decryptionKey.trim() ? "Vault Armed" : "Vault Empty"}
-          </span>
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-xs">
+              {isOpen ? (
+                <Unlock className="h-7 w-7" />
+              ) : (
+                <Lock className="h-7 w-7" />
+              )}
+            </div>
+            <div className="text-lg font-black tracking-wide">
+              {isOpen ? "WORKSHOP OPEN" : "EXAM MODE"}
+            </div>
+            <span className="mt-1.5 text-[11px] font-semibold opacity-90">
+              {isOpen
+                ? "Tap to lock & wipe all lab PCs"
+                : "Tap to unlock & allow PIN access"}
+            </span>
+          </motion.button>
+        </motion.section>
+      </div>
+
+      {/* Bottom Row: Decryption Key Vault & Workshop Title */}
+      <section className="sft-card-3d flex flex-col gap-3 rounded-[30px] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-widest text-slate-500">
+            <KeyRound className="h-4 w-4 text-indigo-600" />
+            <span>Decryption Key Vault &amp; Workshop Title</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {data.keyV1 ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setKeyInput(data.keyV1);
+                  void applyUpdate(
+                    { decryptionKey: data.keyV1 },
+                    "Restored backup key v1 to vault."
+                  );
+                }}
+                className="sft-btn-3d rounded-xl px-3 py-1.5 text-[11px] font-bold text-emerald-700"
+              >
+                Restore v1
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={saving || !keyInput.trim()}
+              onClick={() => {
+                const trimmed = keyInput.trim();
+                if (!trimmed || !isValidDecryptionKey(trimmed)) {
+                  setError(
+                    "Enter a valid 64-character Hex (or 32-byte Base64) key before saving v1."
+                  );
+                  return;
+                }
+                void applyUpdate(
+                  { keyV1: trimmed, decryptionKey: trimmed },
+                  "Saved key as protected backup v1."
+                );
+              }}
+              className="sft-btn-3d rounded-xl px-3 py-1.5 text-[11px] font-bold text-indigo-700 disabled:opacity-45"
+            >
+              {data.keyV1 ? "Update v1" : "Save as v1"}
+            </button>
+          </div>
         </div>
 
-        <div className="sft-well-3d flex items-center rounded-2xl px-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+          <div className="sft-well-3d flex items-center rounded-2xl px-3 md:col-span-5">
+            <input
+              type={showKey ? "text" : "password"}
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+              placeholder="Paste 64-char Hex AES-256 key"
+              className="h-11 w-full bg-transparent font-mono text-xs text-slate-700 outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((s) => !s)}
+              aria-label="Toggle key visibility"
+              className="p-1.5 text-slate-500"
+            >
+              {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+
           <input
-            type={showKey ? "text" : "password"}
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            placeholder="Paste 64-char Hex AES-256 key from packer-cli"
-            className="h-11 w-full bg-transparent font-mono text-xs text-slate-700 outline-none"
+            type="text"
+            value={titleInput}
+            onChange={(e) => setTitleInput(e.target.value)}
+            placeholder="Workshop Title"
+            className="sft-well-3d h-11 w-full rounded-2xl px-3.5 text-xs font-semibold text-slate-700 outline-none md:col-span-4"
           />
+
           <button
             type="button"
-            onClick={() => setShowKey((s) => !s)}
-            aria-label="Toggle key visibility"
-            className="p-1.5 text-slate-500"
+            disabled={saving}
+            onClick={() => {
+              const trimmedKey = keyInput.trim();
+              if (!isValidDecryptionKey(trimmedKey)) {
+                setError(
+                  "Invalid key format: must be 64-character Hex (or 32-byte Base64) from packer-cli"
+                );
+                return;
+              }
+              void applyUpdate(
+                {
+                  decryptionKey: trimmedKey,
+                  keyV1: data.keyV1 || trimmedKey,
+                  workshopTitle: titleInput.trim() || "University Lab Workshop",
+                },
+                "Vault & workshop title saved to Firebase."
+              );
+            }}
+            className="sft-btn-3d h-11 w-full rounded-2xl text-xs font-bold text-indigo-700 md:col-span-3"
           >
-            {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            Save Settings
           </button>
         </div>
-
-        <input
-          type="text"
-          value={titleInput}
-          onChange={(e) => setTitleInput(e.target.value)}
-          placeholder="Workshop Title"
-          className="sft-well-3d h-11 w-full rounded-2xl px-3 text-xs font-semibold text-slate-700 outline-none"
-        />
-
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => {
-            const trimmedKey = keyInput.trim();
-            if (!isValidDecryptionKey(trimmedKey)) {
-              setError(
-                "Invalid key format: must be 64-character Hex (or 32-byte Base64) from packer-cli"
-              );
-              return;
-            }
-            void applyUpdate(
-              {
-                decryptionKey: trimmedKey,
-                workshopTitle: titleInput.trim() || "University Lab Workshop",
-              },
-              "Vault & workshop title saved to Firebase."
-            );
-          }}
-          className="sft-btn-3d h-11 w-full rounded-2xl text-xs font-bold text-indigo-700"
-        >
-          Save Vault & Workshop Title
-        </button>
       </section>
     </div>
   );

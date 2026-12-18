@@ -32,6 +32,7 @@ export interface AdminWorkshopData {
   workshopTitle: string;
   activePin: string;
   decryptionKey: string;
+  keyV1: string;
   pinVersion: number;
   autoRotateMinutes: 0 | 15 | 30;
 }
@@ -69,6 +70,7 @@ export function subscribeAdminState(
           : "------",
       decryptionKey:
         typeof adm.decryptionKey === "string" ? adm.decryptionKey : "",
+      keyV1: typeof adm.keyV1 === "string" ? adm.keyV1 : "",
       autoRotateMinutes: ([0, 15, 30].includes(Number(adm.autoRotateMinutes))
         ? Number(adm.autoRotateMinutes)
         : 0) as 0 | 15 | 30,
@@ -112,6 +114,7 @@ export async function syncWorkshopState(next: AdminWorkshopData): Promise<void> 
     "workshop/public/pinVersion": next.pinVersion,
     "workshop/admin/activePin": next.activePin,
     "workshop/admin/decryptionKey": next.decryptionKey,
+    "workshop/admin/keyV1": next.keyV1,
     "workshop/admin/autoRotateMinutes": next.autoRotateMinutes,
     "workshop/vault":
       next.status === "OPEN" && next.decryptionKey.trim().length > 0
