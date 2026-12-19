@@ -1,4 +1,6 @@
+mod catalog;
 mod crypto;
+mod job;
 mod process;
 mod window_dock;
 
@@ -141,6 +143,7 @@ fn launch_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Resul
     let mut child = spawn_isolated_antigravity(&exe_path, &session_dir).map_err(|e| e.to_string())?;
 
     let pid = child.id();
+    state.assign_pid_to_job(pid);
     state.stop_dock_flag.store(false, Ordering::SeqCst);
     if let Ok(mut guard) = state.child_pid.lock() {
         *guard = Some(pid);
@@ -231,6 +234,94 @@ fn toggle_antigravity(app: AppHandle, state: State<'_, SessionManager>) -> Resul
 }
 
 #[tauri::command]
+fn get_platform_id() -> String {
+    catalog::current_platform_id()
+}
+
+#[tauri::command]
+async fn fetch_lab_catalog(url: Option<String>) -> Result<catalog::Catalog, String> {
+    tauri::async_runtime::spawn_blocking(move || catalog::fetch_catalog_json(url.as_deref()))
+        .await
+        .map_err(|e| format!("Catalog fetch panicked: {}", e))
+}
+
+#[tauri::command]
+async fn download_github_to_workspace(
+    state: State<'_, SessionManager>,
+    url: String,
+    name: Option<String>,
+    branch: Option<String>,
+    extract: bool,
+) -> Result<String, String> {
+    let session_dir = state
+        .session_dir
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .ok_or_else(|| "Session is not active".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mgr = SessionManager::new();
+        if let Ok(mut g) = mgr.session_dir.lock() {
+            *g = Some(session_dir);
+        }
+        // Prevent Drop from wiping the live session_dir when this temp wrapper exits
+        let result = catalog::download_to_workspace(&mgr, &url, name.as_deref(), branch.as_deref(), extract);
+        if let Ok(mut g) = mgr.session_dir.lock() {
+            *g = None;
+        }
+        result
+    })
+    .await
+    .map_err(|e| format!("Download worker panicked: {}", e))?
+}
+
+#[tauri::command]
+fn list_workspace_files(state: State<'_, SessionManager>) -> Result<Vec<catalog::WorkspaceFileItem>, String> {
+    catalog::list_workspace_items(&state)
+}
+
+#[tauri::command]
+fn open_workspace_folder(state: State<'_, SessionManager>) -> Result<(), String> {
+    catalog::open_workspace_dir(&state)
+}
+
+#[tauri::command]
+fn launch_scoped_terminal(state: State<SessionManager>) -> Result<u32, String> {
+    if !state.active.load(Ordering::SeqCst) {
+        return Err("Workspace is locked".to_string());
+    }
+    let session_dir = state
+        .session_dir
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .ok_or_else(|| "Ephemeral session directory not initialized".to_string())?;
+    let pid = process::spawn_scoped_terminal(&session_dir).map_err(|e| e.to_string())?;
+    state.track_extra_pid(pid);
+    Ok(pid)
+}
+
+#[tauri::command]
+fn launch_isolated_browser(
+    state: State<SessionManager>,
+    url: Option<String>,
+) -> Result<u32, String> {
+    if !state.active.load(Ordering::SeqCst) {
+        return Err("Workspace is locked".to_string());
+    }
+    let session_dir = state
+        .session_dir
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .ok_or_else(|| "Ephemeral session directory not initialized".to_string())?;
+    let pid = process::spawn_isolated_browser(&session_dir, url.as_deref())
+        .map_err(|e| e.to_string())?;
+    state.track_extra_pid(pid);
+    Ok(pid)
+}
+
+#[tauri::command]
 fn lock_and_wipe(
     app: AppHandle,
     state: State<SessionManager>,
@@ -273,6 +364,13 @@ pub fn run() {
             unlock_workspace,
             launch_antigravity,
             toggle_antigravity,
+            launch_scoped_terminal,
+            launch_isolated_browser,
+            get_platform_id,
+            fetch_lab_catalog,
+            download_github_to_workspace,
+            list_workspace_files,
+            open_workspace_folder,
             lock_and_wipe
         ])
         .run(tauri::generate_context!())

@@ -1,0 +1,43 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-19",
+  "apps": [
+    {
+      "id": "antigravity-win",
+      "name": "Antigravity IDE",
+      "description": "Official isolated AI-native workspace running from ephemeral session memory.",
+      "version": "sandbox",
+      "platform": "windows-x64",
+      "category": "IDE",
+      "builtin": true
+    },
+    {
+      "id": "antigravity-linux",
+      "name": "Antigravity IDE",
+      "description": "Official isolated AI-native workspace running from ephemeral session memory.",
+      "version": "sandbox",
+      "platform": "linux-x64",
+      "category": "IDE",
+      "builtin": true
+    },
+    {
+      "id": "workshop-portal-repo",
+      "name": "WorkshopPortal Source",
+      "description": "Official ETC-MVGR WorkshopPortal repository snapshot (starter reference).",
+      "version": "main",
+      "platform": "all",
+      "category": "Starter",
+      "url": "https://github.com/ETC-MVGR/workshop-portal",
+      "extract": true
+    }
+  ],
+  "repos": [
+    {
+      "id": "etc-mvgr-starter",
+      "name": "WorkshopPortal Repo",
+      "description": "Download the full source repository directly into your isolated workspace.",
+      "url": "https://github.com/ETC-MVGR/workshop-portal",
+      "branch": "main"
+    }
+  ]
+}

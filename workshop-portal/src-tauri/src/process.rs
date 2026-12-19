@@ -9,6 +9,8 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
+use crate::job::SessionJob;
+
 pub const EPHEMERAL_DIR_PREFIX: &str = "wp_ephemeral_session";
 
 pub fn ephemeral_session_dir() -> PathBuf {
@@ -296,9 +298,165 @@ pub fn find_session_antigravity_pid(session_dir: &Path) -> Option<u32> {
     None
 }
 
-/// Global session state managed by Tauri with guaranteed Drop cleanup.
+/// Spawns a scoped Terminal window rooted at `{session_dir}/workspace` with isolated
+/// `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `XDG_*`, `TEMP`, and `TMP` env vars.
+pub fn spawn_scoped_terminal(session_dir: &Path) -> Result<u32> {
+    let workspace_dir = session_dir.join("workspace");
+    let home_dir = session_dir.join("home");
+    let appdata_dir = session_dir.join("appdata");
+    let local_appdata_dir = session_dir.join("localappdata");
+    let tmp_dir = session_dir.join("tmp");
+    let xdg_config_dir = session_dir.join("xdg_config");
+    let xdg_data_dir = session_dir.join("xdg_data");
+    let xdg_cache_dir = session_dir.join("xdg_cache");
+
+    for dir in [
+        &workspace_dir,
+        &home_dir,
+        &appdata_dir,
+        &local_appdata_dir,
+        &tmp_dir,
+        &xdg_config_dir,
+        &xdg_data_dir,
+        &xdg_cache_dir,
+    ] {
+        fs::create_dir_all(dir)?;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("powershell.exe");
+        cmd.arg("-NoExit")
+            .arg("-NoLogo")
+            .arg("-Command")
+            .arg(
+                "$Host.UI.RawUI.WindowTitle = 'WorkshopPortal Scoped Terminal'; \
+                 Write-Host 'WorkshopPortal Isolated Terminal' -ForegroundColor Cyan; \
+                 Write-Host ('Workspace: ' + (Get-Location).Path) -ForegroundColor DarkGray",
+            )
+            .current_dir(&workspace_dir)
+            .env("HOME", &home_dir)
+            .env("USERPROFILE", &home_dir)
+            .env("APPDATA", &appdata_dir)
+            .env("LOCALAPPDATA", &local_appdata_dir)
+            .env("TEMP", &tmp_dir)
+            .env("TMP", &tmp_dir)
+            // CREATE_NEW_CONSOLE (0x00000010) | CREATE_NEW_PROCESS_GROUP (0x00000200)
+            .creation_flags(0x00000010 | 0x00000200);
+
+        let child = cmd.spawn().context("Failed to spawn scoped PowerShell terminal")?;
+        return Ok(child.id());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let candidates = [
+            ("gnome-terminal", vec!["--", "bash"]),
+            ("konsole", vec!["-e", "bash"]),
+            ("xfce4-terminal", vec!["-e", "bash"]),
+            ("x-terminal-emulator", vec!["-e", "bash"]),
+            ("xterm", vec!["-e", "bash"]),
+        ];
+
+        for (bin, args) in candidates {
+            let mut cmd = Command::new(bin);
+            cmd.args(args)
+                .current_dir(&workspace_dir)
+                .env("HOME", &home_dir)
+                .env("XDG_CONFIG_HOME", &xdg_config_dir)
+                .env("XDG_DATA_HOME", &xdg_data_dir)
+                .env("XDG_STATE_HOME", &xdg_data_dir)
+                .env("XDG_CACHE_HOME", &xdg_cache_dir)
+                .env("TMPDIR", &tmp_dir)
+                .env("TEMP", &tmp_dir)
+                .env("TMP", &tmp_dir);
+
+            if let Ok(child) = cmd.spawn() {
+                return Ok(child.id());
+            }
+        }
+        bail!("No supported terminal emulator found on this Linux system")
+    }
+}
+
+/// Locates an available Chromium-based browser on the host system (Edge, Chrome, Brave, Chromium)
+/// and launches it with an ephemeral profile inside `{session_dir}/browser_data`.
+pub fn spawn_isolated_browser(session_dir: &Path, start_url: Option<&str>) -> Result<u32> {
+    let browser_data = session_dir.join("browser_data");
+    let tmp_dir = session_dir.join("tmp");
+    fs::create_dir_all(&browser_data)?;
+    fs::create_dir_all(&tmp_dir)?;
+
+    let url = start_url
+        .map(str::trim)
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+        .unwrap_or("https://github.com/ETC-MVGR");
+
+    let exe = find_system_browser()?;
+    let mut cmd = Command::new(&exe);
+    cmd.arg(format!("--user-data-dir={}", browser_data.display()))
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
+        .arg("--disable-sync")
+        .arg(url)
+        .env("TEMP", &tmp_dir)
+        .env("TMP", &tmp_dir);
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x00000200);
+    }
+
+    let child = cmd
+        .spawn()
+        .with_context(|| format!("Failed to spawn browser '{}'", exe.display()))?;
+    Ok(child.id())
+}
+
+fn find_system_browser() -> Result<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ];
+        for c in candidates {
+            let p = PathBuf::from(c);
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+        bail!("Could not find Chrome, Edge, or Brave installed on this PC")
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let candidates = [
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/google-chrome",
+            "/usr/bin/brave-browser",
+        ];
+        for c in candidates {
+            let p = PathBuf::from(c);
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+        bail!("Could not find Chromium, Chrome, or Brave installed on this system")
+    }
+}
+
+/// Global session state managed by Tauri with guaranteed Drop & Win32 Job Object cleanup.
 pub struct SessionManager {
     pub child_pid: Mutex<Option<u32>>,
+    pub extra_pids: Mutex<Vec<u32>>,
+    pub job: Mutex<Option<SessionJob>>,
     pub docked_hwnd: Mutex<Option<isize>>,
     pub session_dir: Mutex<Option<PathBuf>>,
     pub stop_dock_flag: Arc<AtomicBool>,
@@ -310,11 +468,33 @@ impl SessionManager {
     pub fn new() -> Self {
         Self {
             child_pid: Mutex::new(None),
+            extra_pids: Mutex::new(Vec::new()),
+            job: Mutex::new(SessionJob::new()),
             docked_hwnd: Mutex::new(None),
             session_dir: Mutex::new(None),
             stop_dock_flag: Arc::new(AtomicBool::new(false)),
             cancel_extract_flag: Arc::new(AtomicBool::new(false)),
             active: AtomicBool::new(false),
+        }
+    }
+
+    pub fn assign_pid_to_job(&self, pid: u32) {
+        if let Ok(mut guard) = self.job.lock() {
+            if guard.is_none() {
+                *guard = SessionJob::new();
+            }
+            if let Some(job) = guard.as_ref() {
+                job.assign_pid(pid);
+            }
+        }
+    }
+
+    pub fn track_extra_pid(&self, pid: u32) {
+        self.assign_pid_to_job(pid);
+        if let Ok(mut guard) = self.extra_pids.lock() {
+            if !guard.contains(&pid) {
+                guard.push(pid);
+            }
         }
     }
 
@@ -327,6 +507,21 @@ impl SessionManager {
 
         if let Ok(mut guard) = self.docked_hwnd.lock() {
             *guard = None;
+        }
+
+        // First terminate the entire Win32 Job Object instantaneously (covers all descendants)
+        if let Ok(mut guard) = self.job.lock() {
+            if let Some(job) = guard.take() {
+                job.terminate_all();
+                // Dropping `job` closes the OS handle cleanly
+            }
+        }
+
+        // Fallback sweep for any process outside the job (Linux/macOS or non-job child)
+        if let Ok(mut guard) = self.extra_pids.lock() {
+            for pid in guard.drain(..) {
+                kill_process_tree(pid, dir.as_deref());
+            }
         }
 
         if let Ok(mut guard) = self.child_pid.lock() {
