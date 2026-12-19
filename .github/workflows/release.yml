@@ -1,0 +1,100 @@
+name: Release WorkshopPortal (Windows & Linux)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g., v0.1.0)"
+        required: true
+        default: "v0.1.0"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis
+            asset_glob: workshop-portal/src-tauri/target/release/bundle/nsis/*-setup.exe
+            asset_name: WorkshopPortal-Setup.exe
+          - os: ubuntu-22.04
+            bundles: deb,appimage
+            asset_glob: workshop-portal/src-tauri/target/release/bundle/deb/*.deb
+            asset_name: WorkshopPortal.deb
+
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev wmctrl patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: workshop-portal/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: workshop-portal/src-tauri
+
+      - name: Download runtime.pak from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          gh release download "$TAG" -p "runtime.pak" -D .
+
+      - name: Build production bundles (full compression)
+        working-directory: workshop-portal
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_DATABASE_URL: ${{ secrets.VITE_FIREBASE_DATABASE_URL }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+        run: |
+          npm ci
+          npm run tauri build -- --bundles ${{ matrix.bundles }}
+
+      - name: Upload release assets
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          DEB=$(find workshop-portal/src-tauri/target/release/bundle/deb -name "*.deb" | head -n 1)
+          APPIMAGE=$(find workshop-portal/src-tauri/target/release/bundle/appimage -name "*.AppImage" | head -n 1)
+          cp "$DEB" WorkshopPortal.deb
+          cp "$APPIMAGE" WorkshopPortal.AppImage
+          gh release upload "$TAG" WorkshopPortal.deb WorkshopPortal.AppImage --clobber
+
+      - name: Upload Windows installer
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          $exe = Get-ChildItem workshop-portal/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $exe.FullName WorkshopPortal-Setup.exe -Force
+          gh release upload $tag WorkshopPortal-Setup.exe --clobber
