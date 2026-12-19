@@ -110,10 +110,10 @@ pub fn find_antigravity_executable(root: &Path) -> Result<PathBuf> {
     };
 
     for search_root in search_roots {
-        // Breadth-first search up to depth 3 so both flat and nested archives work.
+        // Breadth-first search up to depth 5 so both flat and nested archives work.
         let mut queue = vec![(search_root, 0usize)];
         while let Some((dir, depth)) = queue.pop() {
-            if depth > 3 {
+            if depth > 5 {
                 continue;
             }
             let entries = match fs::read_dir(&dir) {
@@ -134,6 +134,13 @@ pub fn find_antigravity_executable(root: &Path) -> Result<PathBuf> {
                 }
             }
         }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    if root.join("Antigravity.exe").is_file() || root.join("antigravity.exe").is_file() {
+        bail!(
+            "OS mismatch: this runtime.pak contains Windows Antigravity.exe, not the Linux binary. Bundle a Linux runtime-linux.pak for .deb/.AppImage."
+        );
     }
 
     bail!(

@@ -54,12 +54,27 @@ jobs:
         with:
           workspaces: workshop-portal/src-tauri
 
-      - name: Download runtime.pak from release
+      - name: Download Windows runtime.pak from release
+        if: matrix.os == 'windows-latest'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           gh release download "$TAG" -p "runtime.pak" -D .
+
+      - name: Download Linux runtime.pak from release
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if gh release download "$TAG" -p "runtime-linux.pak" -D . 2>/dev/null; then
+            mv runtime-linux.pak runtime.pak
+          else
+            echo "::warning::runtime-linux.pak not found on release $TAG — falling back to runtime.pak"
+            gh release download "$TAG" -p "runtime.pak" -D .
+          fi
 
       - name: Build production bundles (full compression)
         working-directory: workshop-portal
